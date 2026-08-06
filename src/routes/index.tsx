@@ -1,18 +1,39 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, Settings2 } from "lucide-react";
 import {
+  Minus,
+  Plus,
+  Settings2,
+  Moon,
+  Sun,
+  Download,
+  ChevronDown,
+  Check,
+} from "lucide-react";
+import {
+  CURRENCIES,
+  allMonthKeys,
+  currencyInfo,
+  dayKey,
+  daysInMonthKey,
   defaultState,
-  formatMoney,
+  fetchRates,
+  formatDisplay,
+  loadCachedRates,
   loadState,
-  monthLabel,
-  monthTotal,
-  monthDaysLogged,
-  daysInMonth,
+  monthKeyOf,
+  monthSummary,
+  quickSteps,
+
   saveState,
-  todayKey,
+  toBase,
+  toDisplay,
+  FALLBACK_RATES,
   type BudgetState,
+  type CurrencyCode,
+  type Rates,
 } from "@/lib/budget";
+import { exportData, type ExportFormat } from "@/lib/exporters";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -21,13 +42,13 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Tap to log what you spend on meals each day. Stay under your daily limit and see your month add up at a glance.",
+          "Log meal spending to the cent, switch between USD, SGD and IDR at live rates, review past months, and export to CSV, XLSX, PDF or JSON.",
       },
       { property: "og:title", content: "Meal Budget — Daily Food Spending Counter" },
       {
         property: "og:description",
         content:
-          "A simple counter for daily meal spending, with an automatic monthly total against your budget.",
+          "A simple counter for daily meal spending with monthly budgets, multi-currency support, history and exports.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -36,122 +57,169 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const STEPS = [1, 5, 10];
+
+const EXPORTS: { id: ExportFormat; label: string }[] = [
+  { id: "csv", label: "CSV" },
+  { id: "xlsx", label: "XLSX" },
+  { id: "pdf", label: "PDF" },
+  { id: "json", label: "JSON" },
+];
 
 function Index() {
   const [state, setState] = useState<BudgetState>(defaultState);
   const [ready, setReady] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [rates, setRates] = useState<Rates>(FALLBACK_RATES);
+  const [ratesAt, setRatesAt] = useState<number | null>(null);
+  const [panel, setPanel] = useState<"none" | "settings" | "history">("none");
+  const [custom, setCustom] = useState("");
+  const [budgetDraft, setBudgetDraft] = useState("");
+  const [busy, setBusy] = useState<ExportFormat | null>(null);
 
   useEffect(() => {
-    setState(loadState());
+    const s = loadState();
+    setState(s);
+    const cached = loadCachedRates();
+    setRates(cached.rates);
+    setRatesAt(cached.fetchedAt);
     setReady(true);
+    fetchRates().then((r) => {
+      if (r) {
+        setRates(r.rates);
+        setRatesAt(r.fetchedAt);
+      }
+    });
   }, []);
 
   useEffect(() => {
     if (ready) saveState(state);
   }, [state, ready]);
 
-  const key = todayKey();
-  const today = state.entries[key] ?? 0;
-  const { dailyBudget, currency } = state;
-  const over = today > dailyBudget;
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", state.theme === "dark");
+  }, [state.theme]);
 
-  const monthly = useMemo(() => {
-    const spent = monthTotal(state.entries);
-    const cap = dailyBudget * daysInMonth();
-    return {
-      spent,
-      cap,
-      pct: cap > 0 ? Math.min(100, (spent / cap) * 100) : 0,
-      overMonth: spent > cap,
-      logged: monthDaysLogged(state.entries),
-    };
-  }, [state.entries, dailyBudget]);
+  const key = dayKey();
+  const todayUSD = state.entries[key] ?? 0;
+  const code = state.currency;
+  const info = currencyInfo(code);
+  const over = todayUSD > state.dailyBudgetUSD;
+  const money = (usd: number) => formatDisplay(usd, rates, code);
+  const steps = useMemo(() => quickSteps(rates, code), [rates, code]);
+  const mainStep = steps[1] ?? steps[0] ?? 1;
 
-  const bump = (delta: number) =>
-    setState((s) => ({
-      ...s,
-      entries: { ...s.entries, [key]: Math.max(0, Math.round(((s.entries[key] ?? 0) + delta) * 100) / 100) },
-    }));
+
+
+  const monthKeys = useMemo(() => allMonthKeys(state.entries), [state.entries]);
+  const current = useMemo(
+    () => monthSummary(state.entries, monthKeyOf(), state.dailyBudgetUSD),
+    [state.entries, state.dailyBudgetUSD],
+  );
+  const pct = current.capUSD > 0 ? Math.min(100, (current.spentUSD / current.capUSD) * 100) : 0;
+  const monthOver = current.spentUSD > current.capUSD;
+
+  const addDisplay = (deltaDisplay: number) =>
+    setState((s) => {
+      const nextDisplay = toDisplay(s.entries[key] ?? 0, rates, code) + deltaDisplay;
+      const clamped = Math.max(0, Number(nextDisplay.toFixed(info.decimals)));
+      return { ...s, entries: { ...s.entries, [key]: toBase(clamped, rates, code) } };
+    });
+
+  const applyCustom = () => {
+    const v = parseFloat(custom.replace(",", "."));
+    if (!Number.isNaN(v) && v !== 0) addDisplay(v);
+    setCustom("");
+  };
+
+  const openSettings = () => {
+    setBudgetDraft(toDisplay(state.dailyBudgetUSD, rates, code).toFixed(info.decimals));
+    setPanel((p) => (p === "settings" ? "none" : "settings"));
+  };
+
+  const commitBudget = (raw: string) => {
+    setBudgetDraft(raw);
+    const v = parseFloat(raw.replace(",", "."));
+    if (!Number.isNaN(v) && v >= 0)
+      setState((s) => ({ ...s, dailyBudgetUSD: toBase(v, rates, code) }));
+  };
+
+  const changeCurrency = (next: CurrencyCode) => {
+    setState((s) => ({ ...s, currency: next }));
+    setBudgetDraft("");
+  };
+
+  const runExport = async (format: ExportFormat) => {
+    setBusy(format);
+    try {
+      await exportData(format, state, rates, monthKeys);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col px-6 pb-10 pt-[max(1.5rem,env(safe-area-inset-top))]">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col px-5 pb-12 pt-[max(1.25rem,env(safe-area-inset-top))]">
       <header className="flex items-center justify-between">
         <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Today</p>
+          <p className="text-[0.7rem] uppercase tracking-[0.18em] text-muted-foreground">Today</p>
           <h1 className="text-lg font-semibold">
-            {new Date().toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "short" })}
+            {new Date().toLocaleDateString("en-US", {
+              weekday: "long",
+              day: "numeric",
+              month: "short",
+            })}
           </h1>
         </div>
-        <button
-          aria-label="Settings"
-          onClick={() => setShowSettings((v) => !v)}
-          className="counter-tap size-10"
-        >
-          <Settings2 className="size-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            aria-label="Toggle dark mode"
+            onClick={() =>
+              setState((s) => ({ ...s, theme: s.theme === "dark" ? "light" : "dark" }))
+            }
+            className="counter-tap size-10"
+          >
+            {state.theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          </button>
+          <button aria-label="Settings" onClick={openSettings} className="counter-tap size-10">
+            <Settings2 className="size-4" />
+          </button>
+        </div>
       </header>
-
-      {showSettings && (
-        <section className="mt-5 rounded-3xl border border-border bg-card p-5">
-          <label className="block text-xs uppercase tracking-[0.14em] text-muted-foreground">
-            Daily meal budget
-          </label>
-          <div className="mt-2 flex items-center gap-3">
-            <input
-              value={state.currency}
-              onChange={(e) => setState((s) => ({ ...s, currency: e.target.value.slice(0, 3) }))}
-              className="w-14 rounded-xl border border-input bg-background px-3 py-2 text-center text-base outline-none focus:border-ring"
-              aria-label="Currency symbol"
-            />
-            <input
-              type="number"
-              inputMode="decimal"
-              min={0}
-              value={state.dailyBudget}
-              onChange={(e) =>
-                setState((s) => ({ ...s, dailyBudget: Math.max(0, Number(e.target.value) || 0) }))
-              }
-              className="tnum w-full rounded-xl border border-input bg-background px-3 py-2 text-base outline-none focus:border-ring"
-              aria-label="Daily budget amount"
-            />
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Monthly budget is your daily limit × {daysInMonth()} days = {formatMoney(currency, monthly.cap)}.
-          </p>
-        </section>
-      )}
 
       {/* Counter */}
       <section
-        className={`mt-6 flex flex-col items-center rounded-[2rem] border px-6 py-9 transition-colors duration-300 ${
+        className={`mt-5 flex flex-col items-center rounded-[2rem] border px-5 py-8 transition-colors duration-300 ${
           over ? "border-over bg-over-soft" : "border-border bg-card"
         }`}
       >
         <p
-          className={`text-xs uppercase tracking-[0.18em] ${over ? "text-over" : "text-muted-foreground"}`}
+          className={`text-[0.7rem] uppercase tracking-[0.18em] ${
+            over ? "text-over" : "text-muted-foreground"
+          }`}
         >
-          {over ? `Over by ${formatMoney(currency, today - dailyBudget)}` : "Spent on meals"}
+          {over ? `Over by ${money(todayUSD - state.dailyBudgetUSD)}` : "Spent on meals"}
         </p>
         <p
-          className={`tnum mt-3 text-6xl font-semibold leading-none transition-colors duration-300 ${
+          className={`tnum mt-3 text-[3.25rem] font-semibold leading-none transition-colors duration-300 ${
             over ? "text-over" : "text-foreground"
           }`}
         >
-          {formatMoney(currency, today)}
+          {money(todayUSD)}
         </p>
-        <p className="mt-3 text-sm text-muted-foreground">
-          of {formatMoney(currency, dailyBudget)} daily
+        <p className="mt-2 text-sm text-muted-foreground">
+          of {money(state.dailyBudgetUSD)} daily
         </p>
 
-        <div className="mt-7 flex w-full items-center justify-center gap-6">
-          <button aria-label="Remove 1" onClick={() => bump(-1)} className="counter-tap size-14">
+        <div className="mt-6 flex w-full items-center justify-center gap-6">
+          <button
+            aria-label="Subtract one step"
+            onClick={() => addDisplay(-mainStep)}
+            className="counter-tap size-14"
+          >
             <Minus className="size-6" />
           </button>
           <button
-            aria-label="Add 1"
-            onClick={() => bump(1)}
+            aria-label="Add one step"
+            onClick={() => addDisplay(mainStep)}
             className={`counter-tap size-20 border-transparent text-primary-foreground ${
               over ? "bg-over" : "bg-primary"
             }`}
@@ -160,54 +228,220 @@ function Index() {
           </button>
         </div>
 
-        <div className="mt-6 flex gap-2">
-          {STEPS.map((s) => (
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          {steps.map((s) => (
             <button
               key={s}
-              onClick={() => bump(s)}
-              className="rounded-full border border-border bg-background px-4 py-2 text-sm tnum transition-transform active:scale-95"
+              onClick={() => addDisplay(s)}
+              className="tnum rounded-full border border-border bg-background px-3.5 py-1.5 text-sm transition-transform active:scale-95"
             >
-              +{formatMoney(currency, s)}
+              +{info.symbol}
+              {s.toLocaleString("en-US", {
+                minimumFractionDigits: info.decimals,
+                maximumFractionDigits: info.decimals,
+              })}
             </button>
           ))}
+        </div>
+
+
+        <div className="mt-5 flex w-full items-center gap-2">
+          <div className="relative flex-1">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+              {info.symbol}
+            </span>
+            <input
+              value={custom}
+              onChange={(e) => setCustom(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && applyCustom()}
+              inputMode="decimal"
+              placeholder={info.decimals === 0 ? "12500" : "55.55"}
+              aria-label="Exact amount"
+              className="tnum w-full rounded-full border border-input bg-background py-2.5 pl-9 pr-3 text-sm outline-none focus:border-ring"
+            />
+          </div>
           <button
-            onClick={() => setState((st) => ({ ...st, entries: { ...st.entries, [key]: 0 } }))}
-            className="rounded-full px-3 py-2 text-sm text-muted-foreground"
+            onClick={applyCustom}
+            className="rounded-full bg-secondary px-4 py-2.5 text-sm font-medium text-secondary-foreground transition-transform active:scale-95"
+          >
+            Add
+          </button>
+          <button
+            onClick={() => setState((s) => ({ ...s, entries: { ...s.entries, [key]: 0 } }))}
+            className="rounded-full px-2 py-2.5 text-sm text-muted-foreground"
           >
             Reset
           </button>
         </div>
       </section>
 
-      {/* Month */}
-      <section className="mt-5 rounded-3xl border border-border bg-card p-5">
-        <div className="flex items-baseline justify-between">
-          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
-            {monthLabel()}
+      {/* Settings */}
+      {panel === "settings" && (
+        <section className="mt-4 rounded-3xl border border-border bg-card p-5">
+          <label className="block text-[0.7rem] uppercase tracking-[0.14em] text-muted-foreground">
+            Daily meal budget ({code})
+          </label>
+          <div className="relative mt-2">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+              {info.symbol}
+            </span>
+            <input
+              value={
+                budgetDraft ||
+                toDisplay(state.dailyBudgetUSD, rates, code).toFixed(info.decimals)
+              }
+              onChange={(e) => commitBudget(e.target.value)}
+              inputMode="decimal"
+              aria-label="Daily budget amount"
+              className="tnum w-full rounded-xl border border-input bg-background py-2.5 pl-9 pr-3 text-base outline-none focus:border-ring"
+            />
+          </div>
+
+          <p className="mt-5 text-[0.7rem] uppercase tracking-[0.14em] text-muted-foreground">
+            Currency
           </p>
-          <p className="text-xs text-muted-foreground">{monthly.logged} days logged</p>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {CURRENCIES.slice(0, 3).map((c) => (
+              <button
+                key={c.code}
+                onClick={() => changeCurrency(c.code)}
+                className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-sm transition-colors ${
+                  code === c.code
+                    ? "border-primary bg-accent text-accent-foreground"
+                    : "border-border bg-background text-foreground"
+                }`}
+              >
+                {code === c.code && <Check className="size-3.5" />}
+                {c.code}
+              </button>
+            ))}
+          </div>
+          <div className="relative mt-2">
+            <select
+              value={code}
+              onChange={(e) => changeCurrency(e.target.value as CurrencyCode)}
+              aria-label="More currencies"
+              className="w-full appearance-none rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-ring"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            1 USD = {(rates[code] ?? 1).toLocaleString("en-US", { maximumFractionDigits: 4 })}{" "}
+            {code}
+            {ratesAt
+              ? ` · rate updated ${new Date(ratesAt).toLocaleDateString("en-US")}`
+              : " · offline reference rate"}
+            . Monthly budget = daily × {daysInMonthKey(monthKeyOf())} days.
+          </p>
+        </section>
+      )}
+
+      {/* This month */}
+      <section className="mt-4 rounded-3xl border border-border bg-card p-5">
+        <div className="flex items-baseline justify-between">
+          <p className="text-[0.7rem] uppercase tracking-[0.18em] text-muted-foreground">
+            {current.label}
+          </p>
+          <p className="text-xs text-muted-foreground">{current.daysLogged} days logged</p>
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <p
-            className={`tnum text-3xl font-semibold ${monthly.overMonth ? "text-over" : "text-foreground"}`}
-          >
-            {formatMoney(currency, monthly.spent)}
+          <p className={`tnum text-3xl font-semibold ${monthOver ? "text-over" : ""}`}>
+            {money(current.spentUSD)}
           </p>
-          <p className="text-sm text-muted-foreground">/ {formatMoney(currency, monthly.cap)}</p>
+          <p className="text-sm text-muted-foreground">/ {money(current.capUSD)}</p>
         </div>
         <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-muted">
           <div
             className={`h-full rounded-full transition-all duration-500 ${
-              monthly.overMonth ? "bg-over" : "bg-under"
+              monthOver ? "bg-over" : "bg-under"
             }`}
-            style={{ width: `${monthly.pct}%` }}
+            style={{ width: `${pct}%` }}
           />
         </div>
-        <p className={`mt-3 text-sm ${monthly.overMonth ? "text-over" : "text-muted-foreground"}`}>
-          {monthly.overMonth
-            ? `Over the monthly budget by ${formatMoney(currency, monthly.spent - monthly.cap)}`
-            : `${formatMoney(currency, monthly.cap - monthly.spent)} left this month`}
+        <p className={`mt-3 text-sm ${monthOver ? "text-over" : "text-muted-foreground"}`}>
+          {monthOver
+            ? `Over the monthly budget by ${money(current.spentUSD - current.capUSD)}`
+            : `${money(current.capUSD - current.spentUSD)} left this month`}
         </p>
+        <button
+          onClick={() => setPanel((p) => (p === "history" ? "none" : "history"))}
+          className="mt-4 flex w-full items-center justify-center gap-1 rounded-full border border-border bg-background py-2.5 text-sm"
+        >
+          {panel === "history" ? "Hide history" : "View past months"}
+          <ChevronDown
+            className={`size-4 transition-transform ${panel === "history" ? "rotate-180" : ""}`}
+          />
+        </button>
+      </section>
+
+      {/* History */}
+      {panel === "history" && (
+        <section className="mt-4 space-y-3">
+          {monthKeys.map((mKey) => {
+            const s = monthSummary(state.entries, mKey, state.dailyBudgetUSD);
+            const isOver = s.spentUSD > s.capUSD;
+            return (
+              <div key={mKey} className="rounded-3xl border border-border bg-card p-5">
+                <div className="flex items-baseline justify-between">
+                  <p className="text-sm font-semibold">{s.label}</p>
+                  <p className={`tnum text-sm ${isOver ? "text-over" : "text-muted-foreground"}`}>
+                    {money(s.spentUSD)} / {money(s.capUSD)}
+                  </p>
+                </div>
+                {s.days.length === 0 ? (
+                  <p className="mt-2 text-xs text-muted-foreground">No meals logged.</p>
+                ) : (
+                  <ul className="mt-3 divide-y divide-border">
+                    {s.days.map((d) => {
+                      const dayOver = d.amountUSD > state.dailyBudgetUSD;
+                      return (
+                        <li key={d.key} className="flex justify-between py-2 text-sm">
+                          <span className="text-muted-foreground">
+                            {new Date(`${d.key}T00:00:00`).toLocaleDateString("en-US", {
+                              day: "numeric",
+                              month: "short",
+                            })}
+                          </span>
+                          <span className={`tnum ${dayOver ? "text-over" : ""}`}>
+                            {money(d.amountUSD)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Export */}
+      <section className="mt-4 rounded-3xl border border-border bg-card p-5">
+        <div className="flex items-center gap-2">
+          <Download className="size-4 text-muted-foreground" />
+          <p className="text-[0.7rem] uppercase tracking-[0.18em] text-muted-foreground">
+            Export all data
+          </p>
+        </div>
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {EXPORTS.map((e) => (
+            <button
+              key={e.id}
+              onClick={() => runExport(e.id)}
+              disabled={busy !== null}
+              className="rounded-xl border border-border bg-background py-2.5 text-sm disabled:opacity-50"
+            >
+              {busy === e.id ? "…" : e.label}
+            </button>
+          ))}
+        </div>
       </section>
     </main>
   );
