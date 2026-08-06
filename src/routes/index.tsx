@@ -55,7 +55,7 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const STEPS = [0.5, 1, 5, 10];
+
 const EXPORTS: { id: ExportFormat; label: string }[] = [
   { id: "csv", label: "CSV" },
   { id: "xlsx", label: "XLSX" },
@@ -205,15 +205,15 @@ function Index() {
 
         <div className="mt-6 flex w-full items-center justify-center gap-6">
           <button
-            aria-label="Subtract one"
-            onClick={() => addDisplay(-1)}
+            aria-label="Subtract one step"
+            onClick={() => addDisplay(-mainStep)}
             className="counter-tap size-14"
           >
             <Minus className="size-6" />
           </button>
           <button
-            aria-label="Add one"
-            onClick={() => addDisplay(1)}
+            aria-label="Add one step"
+            onClick={() => addDisplay(mainStep)}
             className={`counter-tap size-20 border-transparent text-primary-foreground ${
               over ? "bg-over" : "bg-primary"
             }`}
@@ -223,17 +223,21 @@ function Index() {
         </div>
 
         <div className="mt-5 flex flex-wrap justify-center gap-2">
-          {STEPS.map((s) => (
+          {steps.map((s) => (
             <button
               key={s}
               onClick={() => addDisplay(s)}
               className="tnum rounded-full border border-border bg-background px-3.5 py-1.5 text-sm transition-transform active:scale-95"
             >
               +{info.symbol}
-              {s.toFixed(info.decimals === 0 ? 0 : 2)}
+              {s.toLocaleString("en-US", {
+                minimumFractionDigits: info.decimals,
+                maximumFractionDigits: info.decimals,
+              })}
             </button>
           ))}
         </div>
+
 
         <div className="mt-5 flex w-full items-center gap-2">
           <div className="relative flex-1">
