@@ -201,3 +201,26 @@ export function allMonthKeys(entries: Entries): string[] {
   for (const [k, v] of Object.entries(entries)) if (v > 0) set.add(k.slice(0, 7));
   return [...set].sort().reverse();
 }
+
+/* ---------- quick-add steps, scaled to the display currency ---------- */
+
+const BASE_STEPS_USD = [0.5, 1, 5, 10];
+
+function niceStep(v: number, decimals: number): number {
+  if (v <= 0) return 0;
+  const magnitude = 10 ** Math.floor(Math.log10(v));
+  const grid = magnitude / 2;
+  const rounded = Math.round(v / grid) * grid;
+  const f = 10 ** decimals;
+  return Math.max(1 / f, Math.round(rounded * f) / f);
+}
+
+export function quickSteps(rates: Rates, code: CurrencyCode): number[] {
+  const { decimals } = currencyInfo(code);
+  const out: number[] = [];
+  for (const usd of BASE_STEPS_USD) {
+    const v = niceStep(usd * rateFor(rates, code), decimals);
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
