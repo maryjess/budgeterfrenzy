@@ -102,6 +102,10 @@ function Index() {
   const info = currencyInfo(code);
   const over = todayUSD > state.dailyBudgetUSD;
   const money = (usd: number) => formatDisplay(usd, rates, code);
+  const steps = useMemo(() => quickSteps(rates, code), [rates, code]);
+  const mainStep = steps[1] ?? steps[0] ?? 1;
+
+
 
   const monthKeys = useMemo(() => allMonthKeys(state.entries), [state.entries]);
   const current = useMemo(
