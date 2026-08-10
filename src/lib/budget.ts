@@ -224,3 +224,41 @@ export function quickSteps(rates: Rates, code: CurrencyCode): number[] {
   }
   return out;
 }
+
+/* ---------- catch-up (overspend recovery) ---------- */
+
+export type CatchUp = {
+  overspendUSD: number; // total amount over the daily cap so far this month
+  overDays: number; // how many days this month exceeded the daily cap
+  daysLeft: number; // days remaining in the month after today
+  perDayUSD: number; // extra to save each remaining day
+  adjustedDailyUSD: number; // daily cap after subtracting the per-day saving
+};
+
+export function catchUp(
+  entries: Entries,
+  dailyBudgetUSD: number,
+  now = new Date(),
+): CatchUp {
+  const mKey = monthKeyOf(now);
+  const today = dayKey(now);
+  let overspendUSD = 0;
+  let overDays = 0;
+  for (const [k, v] of Object.entries(entries)) {
+    if (!k.startsWith(mKey) || k > today) continue;
+    const diff = v - dailyBudgetUSD;
+    if (diff > 0) {
+      overspendUSD += diff;
+      overDays += 1;
+    }
+  }
+  const daysLeft = Math.max(0, daysInMonthKey(mKey) - now.getDate());
+  const perDayUSD = daysLeft > 0 ? overspendUSD / daysLeft : 0;
+  return {
+    overspendUSD: Math.round(overspendUSD * 1e6) / 1e6,
+    overDays,
+    daysLeft,
+    perDayUSD: Math.round(perDayUSD * 1e6) / 1e6,
+    adjustedDailyUSD: Math.max(0, dailyBudgetUSD - perDayUSD),
+  };
+}

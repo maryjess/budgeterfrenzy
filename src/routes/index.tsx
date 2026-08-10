@@ -15,6 +15,7 @@ import {
 import {
   CURRENCIES,
   allMonthKeys,
+  catchUp,
   currencyInfo,
   dayKey,
   daysInMonthKey,
@@ -157,6 +158,11 @@ function Index() {
   );
   const pct = current.capUSD > 0 ? Math.min(100, (current.spentUSD / current.capUSD) * 100) : 0;
   const monthOver = current.spentUSD > current.capUSD;
+  const recovery = useMemo(
+    () => catchUp(state.entries, state.dailyBudgetUSD),
+    [state.entries, state.dailyBudgetUSD],
+  );
+
 
   const addDisplay = (deltaDisplay: number) =>
     setState((s) => {
@@ -317,6 +323,42 @@ function Index() {
             <p className="mt-2 text-sm text-muted-foreground">
               of {money(state.dailyBudgetUSD)} daily
             </p>
+
+            {recovery.overspendUSD > 0 && (
+              <div className="mt-5 w-full rounded-2xl border border-over/40 bg-over-soft px-4 py-3 text-left">
+                <p className="text-[0.7rem] uppercase tracking-[0.18em] text-over">
+                  Catch-up plan
+                </p>
+                <p className="mt-2 text-sm text-foreground">
+                  Overspent{" "}
+                  <span className="tnum font-semibold text-over">
+                    {money(recovery.overspendUSD)}
+                  </span>{" "}
+                  across {recovery.overDays} {recovery.overDays === 1 ? "day" : "days"} this month
+                  — that much needs to be saved over the rest of the month.
+                </p>
+                {recovery.daysLeft > 0 ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Save{" "}
+                    <span className="tnum font-semibold text-foreground">
+                      {money(recovery.perDayUSD)}
+                    </span>{" "}
+                    per day for the {recovery.daysLeft} remaining{" "}
+                    {recovery.daysLeft === 1 ? "day" : "days"} — spend at most{" "}
+                    <span className="tnum font-semibold text-foreground">
+                      {money(recovery.adjustedDailyUSD)}
+                    </span>{" "}
+                    a day.
+                  </p>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No days left this month to recover it.
+                  </p>
+                )}
+              </div>
+            )}
+
+
 
             <div className="mt-6 flex w-full items-center justify-center gap-6">
               <button
