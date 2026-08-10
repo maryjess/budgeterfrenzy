@@ -157,6 +157,11 @@ function Index() {
   );
   const pct = current.capUSD > 0 ? Math.min(100, (current.spentUSD / current.capUSD) * 100) : 0;
   const monthOver = current.spentUSD > current.capUSD;
+  const recovery = useMemo(
+    () => catchUp(state.entries, state.dailyBudgetUSD),
+    [state.entries, state.dailyBudgetUSD],
+  );
+
 
   const addDisplay = (deltaDisplay: number) =>
     setState((s) => {
