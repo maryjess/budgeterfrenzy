@@ -15,6 +15,7 @@ import {
 import {
   CURRENCIES,
   allMonthKeys,
+  catchUp,
   currencyInfo,
   dayKey,
   daysInMonthKey,
