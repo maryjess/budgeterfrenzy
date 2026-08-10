@@ -324,6 +324,42 @@ function Index() {
               of {money(state.dailyBudgetUSD)} daily
             </p>
 
+            {recovery.overspendUSD > 0 && (
+              <div className="mt-5 w-full rounded-2xl border border-over/40 bg-over-soft px-4 py-3 text-left">
+                <p className="text-[0.7rem] uppercase tracking-[0.18em] text-over">
+                  Catch-up plan
+                </p>
+                <p className="mt-2 text-sm text-foreground">
+                  Overspent{" "}
+                  <span className="tnum font-semibold text-over">
+                    {money(recovery.overspendUSD)}
+                  </span>{" "}
+                  across {recovery.overDays} {recovery.overDays === 1 ? "day" : "days"} this month
+                  — that much needs to be saved over the rest of the month.
+                </p>
+                {recovery.daysLeft > 0 ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Save{" "}
+                    <span className="tnum font-semibold text-foreground">
+                      {money(recovery.perDayUSD)}
+                    </span>{" "}
+                    per day for the {recovery.daysLeft} remaining{" "}
+                    {recovery.daysLeft === 1 ? "day" : "days"} — spend at most{" "}
+                    <span className="tnum font-semibold text-foreground">
+                      {money(recovery.adjustedDailyUSD)}
+                    </span>{" "}
+                    a day.
+                  </p>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No days left this month to recover it.
+                  </p>
+                )}
+              </div>
+            )}
+
+
+
             <div className="mt-6 flex w-full items-center justify-center gap-6">
               <button
                 aria-label="Subtract one step"
