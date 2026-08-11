@@ -162,6 +162,8 @@ function Index() {
     () => catchUp(state.entries, state.dailyBudgetUSD),
     [state.entries, state.dailyBudgetUSD],
   );
+  const todayHeadroomUSD = recovery.adjustedDailyUSD - todayUSD;
+  const onTrackToday = todayHeadroomUSD >= 0;
 
 
   const addDisplay = (deltaDisplay: number) =>
@@ -355,6 +357,19 @@ function Index() {
                     No days left this month to recover it.
                   </p>
                 )}
+                <p
+                  className={`mt-3 border-t border-over/20 pt-2 text-sm font-medium ${
+                    onTrackToday ? "text-foreground" : "text-over"
+                  }`}
+                >
+                  {onTrackToday
+                    ? `On track today — ${money(todayHeadroomUSD)} left of your ${money(
+                        recovery.adjustedDailyUSD,
+                      )} catch-up allowance.`
+                    : `Off track today — ${money(-todayHeadroomUSD)} above your ${money(
+                        recovery.adjustedDailyUSD,
+                      )} catch-up allowance.`}
+                </p>
               </div>
             )}
 
