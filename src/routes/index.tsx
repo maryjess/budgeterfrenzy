@@ -162,6 +162,8 @@ function Index() {
     () => catchUp(state.entries, state.dailyBudgetUSD),
     [state.entries, state.dailyBudgetUSD],
   );
+  const todayHeadroomUSD = recovery.adjustedDailyUSD - todayUSD;
+  const onTrackToday = todayHeadroomUSD >= 0;
 
 
   const addDisplay = (deltaDisplay: number) =>
